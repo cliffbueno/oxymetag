@@ -1,10 +1,10 @@
 # OxyMetaG
 
-Oxygen metabolism profiling from metagenomic data using Pfam domains. OxyMetaG predicts the percent relative abundance of aerobic bacteria in metagenomic reads based on the ratio of abundances of a set of 20 Pfams. It is recommended to use a HPC cluster or server rather than laptop to run OxyMetaG due to memory requirements, particularly for the step of extracting bacterial reads. If you already have bacterial reads, the "profile" and "predict" functions will run quickly on a laptop.
+Oxygen metabolism profiling from metagenomic data using Pfam domains. OxyMetaG predicts oxygen levels, on a scale from 0% (completely anoxic) to 100% (completely oxic), from the bacterial reads in a metagenome. The prediction is based on the abundance ratio of aerobic to anaerobic indicator genes, using a set of 20 Pfams (13 aerobic, 7 anaerobic). It is recommended to use a HPC cluster or server rather than laptop to run OxyMetaG due to memory requirements, particularly for the step of extracting bacterial reads. If you already have bacterial reads, the "profile" and "predict" functions will run quickly on a laptop.
 
 If you are working with modern metagenomes, we recommend first quality filtering the raw reads with your method of choice and standard practices, and then extracting bacterial reads with Kraken2 and KrakenTools, which is performed with the OxyMetaG extract function. For profiling modern metagenomes, use DIAMOND blastx with the default `-m diamond` mode for the profile step. You can also use `-m custom` in the predict step to test different hit cutoffs.
 
-If you are working with ancient metagenomes, we recommend first quality filtering the raw reads with your method of choice and standard practices, and then extracting bacterial reads with a workflow optimized for ancient DNA, such as the read mapping approach employed by De Sanctis et al. (2025). For profiling ancient metagenomes, use MMseqs2 with `-m mmseqs2` for the profile step and `-m ancient` for the predict step. The ancient mode uses parameters optimized for ancient DNA along with 97 decoy Pfams to reduce instances of false positives. We are still working on optimizing the methods for ancient DNA, which will be released as v2.0.0. 
+If you are working with ancient metagenomes, we recommend first quality filtering the raw reads with your method of choice and standard practices, and then extracting bacterial reads with a workflow optimized for ancient DNA, such as the read mapping approach employed by De Sanctis et al. (2025). For profiling ancient metagenomes, use MMseqs2 with `-m mmseqs2 --database ancient` for the profile step and `-m ancient` for the predict step. The ancient mode uses parameters optimized for ancient DNA along with 97 decoy Pfams to reduce instances of false positives. It uses 19 of the 20 Pfams (PF17910 is excluded) and its own GAM, which was trained on simulated metagenomes with short, damaged reads.
 
 ## Installation
 
@@ -25,8 +25,9 @@ conda activate oxymetag
 # Install OxyMetaG
 pip install -e .
 
-# Index the MMseqs2 database (one-time setup, ~5-10 minutes)
-mmseqs createindex oxymetag/data/oxymetag_pfams_n117_db tmp
+# Index the MMseqs2 databases (one-time setup, ~5-10 minutes each)
+mmseqs createindex oxymetag/data/oxymetag_pfams_n116_db tmp  # ancient
+mmseqs createindex oxymetag/data/oxymetag_pfams_n117_db tmp  # modern
 ```
 
 **Note:** The MMseqs2 database indexing is optional but highly recommended for faster searches.
@@ -59,8 +60,8 @@ oxymetag extract -R1 sample1_R1.fastq.gz -R2 sample1_R2.fastq.gz -o BactReads -t
 # 3. Profile samples with DIAMOND
 oxymetag profile -i BactReads -o diamond_output -m diamond -t 8
 
-# 4. Predict aerobe levels
-oxymetag predict -i diamond_output -o per_aerobe_predictions.tsv -m modern
+# 4. Predict oxygen levels
+oxymetag predict -i diamond_output -o oxymetag_predictions.tsv -m modern
 ```
 
 ### Ancient DNA workflow
@@ -69,16 +70,16 @@ oxymetag predict -i diamond_output -o per_aerobe_predictions.tsv -m modern
 # 1. Extract bacterial reads with an ancient DNA-optimized workflow (not currently provided by OxyMetaG)
 
 # 2. Profile samples with MMseqs2
-oxymetag profile -i BactReads -o mmseqs_output -m mmseqs2 -t 8
+oxymetag profile -i BactReads -o mmseqs_output -m mmseqs2 --database ancient -t 8
 
-# 3. Predict aerobe levels with ancient mode
-oxymetag predict -i mmseqs_output -o per_aerobe_predictions.tsv -m ancient
+# 3. Predict oxygen levels with ancient mode
+oxymetag predict -i mmseqs_output -o oxymetag_predictions.tsv -m ancient
 ```
 
 ### Custom parameters
 
 ```bash
-oxymetag predict -i diamond_output -o per_aerobe_predictions.tsv -m custom --idcut 50 --bitcut 30 --ecut 0.01
+oxymetag predict -i diamond_output -o oxymetag_predictions.tsv -m custom --idcut 50 --bitcut 30 --ecut 0.01
 ```
 
 ## Commands
@@ -123,11 +124,12 @@ Make sure you run oxymetag setup from the directory where you want the database 
 1. Takes bacterial-only reads from the `extract` step
 2. Uses DIAMOND blastx (for modern DNA) or MMseqs2 (for ancient DNA) to search against a curated database of Pfam domains related to oxygen metabolism
    - DIAMOND mode: 20 target Pfams
-   - MMseqs2 mode: 20 target Pfams + 97 decoy Pfams (117 total) to reduce false positives
+   - MMseqs2 mode, `--database modern`: 20 target Pfams + 97 decoy Pfams (117 total) to reduce false positives
+   - MMseqs2 mode, `--database ancient`: 19 target Pfams (without PF17910) + 97 decoy Pfams (116 total)
 3. Identifies protein-coding sequences and their functional annotations
 4. Creates detailed hit tables for each sample
 
-**Input:** Bacterial FASTQ files (uses R1 or merged reads only)  
+**Input:** Bacterial FASTQ or FASTA files, gzipped or not (uses R1 or merged reads only). File names must follow the `extract` output, e.g. `sample1_R1_bacterial.fastq.gz` or `sample1_bacterial.fastq.gz`  
 **Output:** Alignment files (TSV format) in `diamond_output/` or `mmseqs_output/` directory
 
 **Arguments:**
@@ -135,35 +137,36 @@ Make sure you run oxymetag setup from the directory where you want the database 
 - `-o, --output`: Output directory (default: diamond_output or mmseqs_output depending on method)
 - `-t, --threads`: Number of threads (default: 4)
 - `-m, --method`: Profiling method - 'diamond' or 'mmseqs2' (default: diamond)
+- `-d, --database`: MMseqs2 database - 'modern' or 'ancient' (default: modern). 'ancient' requires `-m mmseqs2`
 - `--diamond-db`: Custom DIAMOND database path (optional, for diamond method)
 - `--mmseqs-db`: Custom MMseqs2 database path (optional, for mmseqs2 method)
 
 ---
 
 ### oxymetag predict
-**Function:** Predicts aerobe abundance from protein domain profiles using machine learning.
+**Function:** Predicts oxygen levels from protein domain profiles.
 
 **What it does:**
-1. Processes DIAMOND or MMseqs2 output files with appropriate quality filters
-2. Selects the top hit per read based on bitscore
-3. For MMseqs2 (ancient mode): filters out decoy Pfams after selecting top hits
+1. Reads the DIAMOND or MMseqs2 output files and selects the top hit per read based on bitscore
+2. For MMseqs2 output: filters out reads whose top hit is a decoy Pfam (and, in ancient mode, PF17910)
+3. Applies the identity, bitscore, and e-value cutoffs for the selected mode
 4. Normalizes protein domain counts by gene length (reads per kilobase)
 5. Calculates aerobic/anaerobic domain ratios for each sample  
-6. Applies a trained GAM (Generalized Additive Model) to predict percentage of aerobes
-7. Outputs a table with the sampleID, # Pfams detected, and predicted % aerobic bacteria
+6. Applies a trained GAM (Generalized Additive Model) to predict the oxygen level. Ancient mode uses its own GAM; modern and custom modes use the modern GAM. Ratios above the range of the training data are set to 100% (above 30.4 in ancient mode, above 35 in modern and custom modes)
+7. Outputs a table with the sample ID, ratio, number of Pfams detected, and predicted oxygen level
 
 **Input:** DIAMOND or MMseqs2 output directory from `profile` step  
-**Output:** Tab-separated file with aerobe predictions for each sample
+**Output:** Tab-separated file with the predicted oxygen level for each sample
 
 **Mode determines input type:**
 - `-m modern`: Uses DIAMOND output (default input: diamond_output/)
 - `-m ancient`: Uses MMseqs2 output (default input: mmseqs_output/)
-- `-m custom`: Auto-detects DIAMOND or MMseqs2 files in input directory
+- `-m custom`: Auto-detects DIAMOND or MMseqs2 files in the input directory (default input: diamond_output/)
 
 **Arguments:**
-- `-i, --input`: Directory with profiling output (default: diamond_output for modern, mmseqs_output for ancient)
-- `-o, --output`: Output file (default: per_aerobe_predictions.tsv)
-- `-t, --threads`: Number of threads (default: 4)
+- `-i, --input`: Directory with profiling output (default: diamond_output for modern and custom, mmseqs_output for ancient)
+- `-o, --output`: Output file (default: oxymetag_predictions.tsv)
+- `-t, --threads`: Accepted but not currently used; predict runs on a single thread
 - `-m, --mode`: Filtering mode - 'modern', 'ancient', or 'custom' (default: modern)
 - `--idcut`: Custom identity cutoff (for custom mode)
 - `--bitcut`: Custom bitscore cutoff (for custom mode)  
@@ -171,7 +174,7 @@ Make sure you run oxymetag setup from the directory where you want the database 
 
 ## Filtering Modes
 
-OxyMetaG includes three pre-configured filtering modes optimized for different types of DNA. In any case, it is always recommended to try several different parameters (using -m custom) to check how sensitive the results are to the cutoffs.
+OxyMetaG includes two pre-configured filtering modes, optimized for modern and ancient DNA, and a custom mode. In any case, it is always recommended to try several different parameters (using -m custom) to check how sensitive the results are to the cutoffs.
 
 ### Modern DNA (default)
 **Best for:** Modern environmental metagenomes  
@@ -179,7 +182,7 @@ OxyMetaG includes three pre-configured filtering modes optimized for different t
 **Filters:**
 - Identity ≥ 60%
 - Bitscore ≥ 50
-- E-value ≤ 0.001
+- E-value < 0.001
 
 **Usage:**
 ```bash
@@ -193,39 +196,43 @@ oxymetag predict -m modern
 **Filters:**
 - Identity ≥ 86%
 - Bitscore ≥ 50
-- E-value ≤ 0.001
+- E-value < 0.001
 
 **Note:** The ancient mode uses stricter identity cutoffs but employs 97 decoy Pfams to reduce false positives from damaged DNA. Reads matching decoys better than target Pfams are filtered out.
 
 **Usage:**
 ```bash
-oxymetag profile -m mmseqs2
+oxymetag profile -m mmseqs2 --database ancient
 oxymetag predict -m ancient
 ```
 
 ### Custom
 **Best for:** Specialized applications or when you want to optimize parameters
-- Specify your own `--idcut`, `--bitcut`, and `--ecut` values
+- Specify your own `--idcut`, `--bitcut`, and `--ecut` values (all three are required)
 - Auto-detects whether input is from DIAMOND or MMseqs2
+- Always uses all 20 Pfams and the modern GAM, including for MMseqs2 input
+- For MMseqs2 input, `--idcut` below 86 has no effect because the profile step only reports hits with at least 86% identity
 - Useful for method development or unusual sample types
 
 **Usage:**
 ```bash
-oxymetag predict -m custom --idcut 50 --bitcut 30 --ecut 0.01
+oxymetag predict -i diamond_output -m custom --idcut 50 --bitcut 30 --ecut 0.01
 ```
 
 ## Output
 
-The final output (`per_aerobe_predictions.tsv`) contains:
+The final output (`oxymetag_predictions.tsv`) contains:
 - `SampleID`: Sample identifier extracted from filenames
 - `ratio`: Aerobic/anaerobic domain ratio
-- `aerobe_pfams`: Number of aerobic Pfam domains detected (from 20 target Pfams)
-- `anaerobe_pfams`: Number of anaerobic Pfam domains detected (from 20 target Pfams)
-- `Per_aerobe`: **Predicted percentage of aerobic bacteria (0-100%)**
+- `aerobe_pfams`: Number of aerobic Pfam domains detected (13 target Pfams)
+- `anaerobe_pfams`: Number of anaerobic Pfam domains detected (7 target Pfams, or 6 in ancient mode)
+- `Oxygen_level`: **Predicted oxygen level (0-100%)**
+
+`ratio` and `Oxygen_level` are `NA` if no aerobic or no anaerobic Pfams were detected in a sample.
 
 ## Biological Interpretation
 
-The `Per_aerobe` value represents the predicted percentage of aerobic bacteria in your sample based on functional gene content:
+The `Oxygen_level` value represents the predicted oxygen level of your sample, inferred from the oxygen preferences of its bacterial community, from 0% (completely anoxic) to 100% (completely oxic). It is not strictly the percentage of aerobic bacteria, because facultative taxa lead to intermediate values. As a general guide:
 
 - **0-20%**: Predominantly anaerobic community (e.g., sediments, anoxic environments)
 - **20-40%**: Mixed anaerobic community with some aerobic components
@@ -238,9 +245,10 @@ The `Per_aerobe` value represents the predicted percentage of aerobic bacteria i
 If you use OxyMetaG in your research, please cite:
 
 ```
-Bueno de Mesquita, C.P., Stallard-Olivera, E., Fierer, N. (2025). 
-Quantifying the oxygen preferences of bacterial communities using a 
-metagenome-based approach.
+Bueno de Mesquita, C.P., Stallard-Olivera, E., Fierer, N. Predicting oxygen 
+levels in microbial habitats using a metagenome-based approach. mSystems 11, 
+e00545-26 (2026). 
+https://doi.org/10.1128/msystems.00545-26
 ```
 
 ### Additional citations

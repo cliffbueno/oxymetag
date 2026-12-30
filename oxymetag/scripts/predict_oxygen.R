@@ -28,8 +28,17 @@ predict_oxygen <- function(input_dir, output_file, package_data_dir, mode, idcut
   # Load package data files
   map_file <- file.path(package_data_dir, "pfam_headers_table.txt")
   lengths_file <- file.path(package_data_dir, "pfam_lengths.tsv")
-  model_file <- file.path(package_data_dir, "oxygen_model.rds")
-  pfams_file <- file.path(package_data_dir, "Oxygen_pfams.csv")
+  # Ancient mode has its own GAM, trained on simulated ancient reads, and uses
+  # 19 of the 20 Pfams (PF17910 is excluded)
+  if (mode == "ancient") {
+    model_file <- file.path(package_data_dir, "ancient_oxygen_model.rds")
+    pfams_file <- file.path(package_data_dir, "Oxygen_pfams_ancient.csv")
+    ratio_cap <- 30.4
+  } else {
+    model_file <- file.path(package_data_dir, "oxygen_model.rds")
+    pfams_file <- file.path(package_data_dir, "Oxygen_pfams.csv")
+    ratio_cap <- 35
+  }
   
   # Check if package data files exist
   if (!file.exists(map_file)) stop(paste("Package data file not found:", map_file))
@@ -214,12 +223,12 @@ predict_oxygen <- function(input_dir, output_file, package_data_dir, mode, idcut
                                                type = "response")
   }
   
-  # Constrain predictions to 0-100% and set to 100% if ratio > 35
+  # Constrain predictions to 0-100% and set to 100% if ratio > ratio_cap (30.4 ancient, 35 otherwise)
   # If Oxygen_level is NA, that means there were 0 hits total, or only aerobe or only anaerobe genes found
   # You can look at the gene counts to learn something about oxygen, but cannot calculate Oxygen_level
   results <- results %>%
     mutate(Oxygen_level = ifelse(!is.na(Oxygen_level), pmax(0, pmin(100, Oxygen_level)), NA)) %>%
-    mutate(Oxygen_level = ifelse(!is.na(ratio) & ratio > 35, 100, Oxygen_level))
+    mutate(Oxygen_level = ifelse(!is.na(ratio) & ratio > ratio_cap, 100, Oxygen_level))
   
   # Save results
   write.table(results, output_file, sep = "\t", row.names = FALSE, quote = FALSE)

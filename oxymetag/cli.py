@@ -52,6 +52,11 @@ def main():
     profile_parser.add_argument('-m', '--method', choices=['diamond', 'mmseqs2'],
                                default='diamond',
                                help='Profiling method (default: diamond)')
+    profile_parser.add_argument('-d', '-database', '--database', dest='database',
+                               choices=['modern', 'ancient'], default='modern',
+                               help='MMseqs2 database: modern=20 target Pfams, '
+                                    'ancient=19 target Pfams, without PF17910 (default: modern). '
+                                    'ancient requires -m mmseqs2')
     profile_parser.add_argument('--diamond-db',
                                help='DIAMOND database path (default: package database)')
     profile_parser.add_argument('--mmseqs-db',
@@ -59,9 +64,9 @@ def main():
     
     predict_parser = subparsers.add_parser('predict', help='Predict aerobe levels')
     predict_parser.add_argument('-i', '--input', default=None,
-                               help='Input directory (default: diamond_output for modern, mmseqs_output for ancient)')
-    predict_parser.add_argument('-o', '--output', default='per_aerobe_predictions.tsv',
-                               help='Output file (default: per_aerobe_predictions.tsv)')
+                               help='Input directory (default: diamond_output for modern and custom, mmseqs_output for ancient)')
+    predict_parser.add_argument('-o', '--output', default='oxymetag_predictions.tsv',
+                               help='Output file (default: oxymetag_predictions.tsv)')
     predict_parser.add_argument('-t', '--threads', type=int, default=4,
                                help='Number of threads (default: 4)')
     predict_parser.add_argument('-m', '--mode', choices=['modern', 'ancient', 'custom'],
@@ -91,7 +96,7 @@ def main():
             
         elif args.command == 'profile':
             profile_samples(args.input, args.output, args.threads, args.method,
-                          args.diamond_db, args.mmseqs_db)
+                          args.diamond_db, args.mmseqs_db, args.database)
             
         elif args.command == 'predict':
             predict_aerobes(args.input, args.output, args.mode,

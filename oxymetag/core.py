@@ -14,6 +14,12 @@ from typing import List, Optional
 
 logger = logging.getLogger('oxymetag')
 
+# Packaged MMseqs2 databases: target Pfams plus 97 decoys
+MMSEQS_DATABASES = {
+    'modern': 'oxymetag_pfams_n117_db',
+    'ancient': 'oxymetag_pfams_n116_db',
+}
+
 class OxyMetaGError(Exception):
     """Custom exception for OxyMetaG errors"""
     pass
@@ -131,11 +137,20 @@ def extract_reads(read1_files: List[str], read2_files: Optional[List[str]] = Non
 
 def profile_samples(input_dir: str = "BactReads", output_dir: str = None, 
                    threads: int = 4, method: str = "diamond",
-                   diamond_db: str = None, mmseqs_db: str = None):
+                   diamond_db: str = None, mmseqs_db: str = None,
+                   database: str = "modern"):
     """
     Profile samples using DIAMOND or MMseqs2 against Pfam database
+    
+    database selects the packaged MMseqs2 database: 'modern' (20 target Pfams)
+    or 'ancient' (19 target Pfams, without PF17910). mmseqs_db overrides it.
     """
     from .utils import get_package_data_path
+    
+    if database not in MMSEQS_DATABASES:
+        raise OxyMetaGError(f"Database must be 'modern' or 'ancient', not '{database}'")
+    if database == 'ancient' and method != 'mmseqs2':
+        raise OxyMetaGError("The ancient database requires MMseqs2: add -m mmseqs2")
     
     logger.info(f"Starting sample profiling with {method} using {threads} threads")
     
@@ -206,7 +221,7 @@ def profile_samples(input_dir: str = "BactReads", output_dir: str = None,
     if method == 'diamond':
         _profile_with_diamond(input_files, output_path, threads, diamond_db)
     elif method == 'mmseqs2':
-        _profile_with_mmseqs(input_files, output_path, threads, mmseqs_db)
+        _profile_with_mmseqs(input_files, output_path, threads, mmseqs_db, database)
     else:
         raise OxyMetaGError(f"Unknown method: {method}")
 
@@ -239,6 +254,7 @@ def _profile_with_diamond(input_files: List[Path], output_path: Path,
             '-d', diamond_db,
             '-q', str(input_file),
             '-o', str(output_file),
+            '--threads', str(threads),
             '-f', '6', 'qseqid', 'sseqid', 'pident', 'length', 'qstart', 'qend', 'sstart', 'send', 'evalue', 'bitscore'
         ]
         
@@ -252,12 +268,13 @@ def _profile_with_diamond(input_files: List[Path], output_path: Path,
 
 
 def _profile_with_mmseqs(input_files: List[Path], output_path: Path,
-                        threads: int, mmseqs_db: str = None):
+                        threads: int, mmseqs_db: str = None,
+                        database: str = "modern"):
     """Profile samples using MMseqs2 easy-search"""
     from .utils import get_package_data_path
     
     if mmseqs_db is None:
-        mmseqs_db = get_package_data_path("oxymetag_pfams_n117_db")
+        mmseqs_db = get_package_data_path(MMSEQS_DATABASES[database])
     
     if not Path(mmseqs_db).exists():
         raise OxyMetaGError(f"MMseqs2 database not found: {mmseqs_db}")
@@ -322,7 +339,7 @@ def _profile_with_mmseqs(input_files: List[Path], output_path: Path,
             continue
 
 
-def predict_aerobes(input_dir: str = None, output_file: str = "per_aerobe_predictions.tsv",
+def predict_aerobes(input_dir: str = None, output_file: str = "oxymetag_predictions.tsv",
                    mode: str = "modern", id_cut: float = None, bit_cut: float = None, 
                    e_cut: float = None, threads: int = 4):
     """
@@ -334,7 +351,7 @@ def predict_aerobes(input_dir: str = None, output_file: str = "per_aerobe_predic
     logger.info(f"Starting aerobe level prediction in {mode} mode")
     
     if input_dir is None:
-        input_dir = 'diamond_output' if mode == 'modern' else 'mmseqs_output'
+        input_dir = 'mmseqs_output' if mode == 'ancient' else 'diamond_output'
     
     if mode == "modern":
         identity_cutoff, bitscore_cutoff, evalue_cutoff = 60.0, 50.0, 0.001
@@ -348,7 +365,7 @@ def predict_aerobes(input_dir: str = None, output_file: str = "per_aerobe_predic
         raise OxyMetaGError("Mode must be 'modern', 'ancient', or 'custom'")
     
     package_data_dir = str(Path(get_package_data_path("")).parent / "data")
-    r_script_path = get_package_data_path("../scripts/predict_oxygen.R")
+    r_script_path = str(Path(__file__).parent / "scripts" / "predict_oxygen.R")
     
     if not Path(input_dir).exists():
         raise OxyMetaGError(f"Input directory not found: {input_dir}")
